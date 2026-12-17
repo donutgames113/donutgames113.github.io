@@ -75,6 +75,10 @@ let wearLogs = [];
 let activeLibraryUserId = null;
 let selectedWardrobeItems = new Set();
 let wardrobeSelectionMode = false;
+let outfitCanvasOrder = [];
+let pinnedAnchorItemId = null;
+let pendingCanvasRequest = null;
+let wearDraftItemIds = new Set();
 let nextItemReference = 1;
 let editingItemId = null;
 let editingImageData = null;
@@ -283,6 +287,8 @@ function updateWardrobeSelectionUI() {
     const count = document.getElementById('selection-count');
     const saveButton = document.getElementById('save-selection-btn');
     const selectedCount = selectedWardrobeItems.size;
+    const canvas = document.getElementById('outfit-canvas');
+    const completeButton = document.getElementById('complete-canvas-look');
 
     catalogGrid?.classList.toggle('selection-mode', wardrobeSelectionMode);
     if (toggleButton) {
@@ -294,6 +300,124 @@ function updateWardrobeSelectionUI() {
     actions?.classList.toggle('hidden', !wardrobeSelectionMode && selectedCount === 0);
     if (count) count.textContent = `${selectedCount} selected`;
     if (saveButton) saveButton.disabled = selectedCount === 0;
+    canvas?.classList.toggle('hidden', !wardrobeSelectionMode && selectedCount === 0);
+    if (completeButton) completeButton.disabled = selectedCount === 0;
+    renderOutfitCanvas();
+}
+
+function renderOutfitCanvas() {
+    const canvas = document.getElementById('outfit-canvas-items');
+    const empty = document.getElementById('outfit-canvas-empty');
+    if (!canvas || !empty) return;
+
+    const orderedIds = [
+        ...outfitCanvasOrder,
+        ...[...selectedWardrobeItems].filter(id => !outfitCanvasOrder.includes(id))
+    ].filter(id => selectedWardrobeItems.has(id));
+    const selectedItems = orderedIds
+        .map(id => wardrobeItems.find(item => String(item.id) === id))
+        .filter(Boolean);
+
+    empty.classList.toggle('hidden', selectedItems.length > 0);
+    canvas.innerHTML = selectedItems.map((item, index) => {
+        const id = String(item.id);
+        const isAnchor = pinnedAnchorItemId === id;
+        const tags = item.tags || {};
+        const type = tags.subcategory || tags.category || 'Item';
+        return `
+            <article class="outfit-canvas-item${isAnchor ? ' is-anchor' : ''}" draggable="true" data-canvas-item="${escapeHTML(id)}" aria-label="${escapeHTML(item.name)}${isAnchor ? ', anchor piece' : ''}">
+                <div class="outfit-canvas-item-image">
+                    <img src="${escapeHTML(item.image_url)}" alt="" loading="lazy">
+                    ${isAnchor ? '<span class="outfit-anchor-badge"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i> Anchor</span>' : ''}
+                </div>
+                <strong title="${escapeHTML(item.name)}">${escapeHTML(item.name)}</strong>
+                <span class="outfit-canvas-item-type">${escapeHTML(type)}</span>
+                <div class="outfit-canvas-item-actions">
+                    <button type="button" class="item-card-action" data-canvas-pin="${escapeHTML(id)}" aria-pressed="${isAnchor}" aria-label="${isAnchor ? 'Unpin' : 'Pin'} ${escapeHTML(item.name)} as the anchor"><i class="fa-solid fa-thumbtack" aria-hidden="true"></i>${isAnchor ? 'Unpin' : 'Pin anchor'}</button>
+                    <div class="outfit-canvas-order-actions" role="group" aria-label="Reorder ${escapeHTML(item.name)}">
+                        <button type="button" class="item-card-action" data-canvas-move="up" data-canvas-id="${escapeHTML(id)}" aria-label="Move ${escapeHTML(item.name)} left" ${index === 0 ? 'disabled' : ''}><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>
+                        <button type="button" class="item-card-action" data-canvas-move="down" data-canvas-id="${escapeHTML(id)}" aria-label="Move ${escapeHTML(item.name)} right" ${index === selectedItems.length - 1 ? 'disabled' : ''}><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
+                    </div>
+                    <button type="button" class="item-card-action danger" data-canvas-remove="${escapeHTML(id)}" aria-label="Remove ${escapeHTML(item.name)} from canvas"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                </div>
+            </article>
+        `;
+    }).join('');
+
+    canvas.querySelectorAll('[data-canvas-pin]').forEach(button => {
+        button.addEventListener('click', () => {
+            const id = button.dataset.canvasPin;
+            pinnedAnchorItemId = pinnedAnchorItemId === id ? null : id;
+            updateWardrobeSelectionUI();
+        });
+    });
+
+    canvas.querySelectorAll('[data-canvas-move]').forEach(button => {
+        button.addEventListener('click', () => {
+            const id = button.dataset.canvasId;
+            const index = orderedIds.indexOf(id);
+            const nextIndex = index + (button.dataset.canvasMove === 'up' ? -1 : 1);
+            if (index < 0 || nextIndex < 0 || nextIndex >= orderedIds.length) return;
+            const nextOrder = [...orderedIds];
+            [nextOrder[index], nextOrder[nextIndex]] = [nextOrder[nextIndex], nextOrder[index]];
+            outfitCanvasOrder = nextOrder;
+            updateWardrobeSelectionUI();
+        });
+    });
+
+    canvas.querySelectorAll('[data-canvas-remove]').forEach(button => {
+        button.addEventListener('click', () => {
+            const id = button.dataset.canvasRemove;
+            selectedWardrobeItems.delete(id);
+            outfitCanvasOrder = outfitCanvasOrder.filter(itemId => itemId !== id);
+            if (pinnedAnchorItemId === id) pinnedAnchorItemId = null;
+            updateWardrobeSelectionUI();
+            const catalogCard = Array.from(document.querySelectorAll('[data-item-card]'))
+                .find(card => card.dataset.itemId === id);
+            catalogCard?.classList.remove('is-selected');
+            const selectButton = catalogCard?.querySelector('[data-select-wardrobe-item]');
+            selectButton?.setAttribute('aria-pressed', 'false');
+            selectButton?.setAttribute('aria-label', `Select ${catalogCard?.querySelector('img')?.alt || 'item'}`);
+            if (selectButton) {
+                selectButton.innerHTML = '<i class="fa-regular fa-square" aria-hidden="true"></i><span>Select</span>';
+            }
+        });
+    });
+
+    let draggedId = null;
+    canvas.querySelectorAll('[data-canvas-item]').forEach(card => {
+        card.addEventListener('dragstart', event => {
+            draggedId = card.dataset.canvasItem;
+            event.dataTransfer?.setData('text/plain', draggedId);
+            if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+            card.classList.add('is-dragging');
+        });
+        card.addEventListener('dragend', () => {
+            draggedId = null;
+            card.classList.remove('is-dragging');
+            canvas.querySelectorAll('.is-drop-target').forEach(target => target.classList.remove('is-drop-target'));
+        });
+        card.addEventListener('dragover', event => {
+            event.preventDefault();
+            card.classList.add('is-drop-target');
+        });
+        card.addEventListener('dragleave', () => card.classList.remove('is-drop-target'));
+        card.addEventListener('drop', event => {
+            event.preventDefault();
+            card.classList.remove('is-drop-target');
+            const sourceId = event.dataTransfer?.getData('text/plain') || draggedId;
+            const targetId = card.dataset.canvasItem;
+            if (!sourceId || sourceId === targetId) return;
+            const nextOrder = [...orderedIds];
+            const sourceIndex = nextOrder.indexOf(sourceId);
+            const targetIndex = nextOrder.indexOf(targetId);
+            if (sourceIndex < 0 || targetIndex < 0) return;
+            nextOrder.splice(sourceIndex, 1);
+            nextOrder.splice(targetIndex, 0, sourceId);
+            outfitCanvasOrder = nextOrder;
+            updateWardrobeSelectionUI();
+        });
+    });
 }
 
 function renderFavorites() {
@@ -875,6 +999,46 @@ function getWearLogStorageKey(userId = activeLibraryUserId) {
     return `curato-wear-logs-${userId || 'guest'}`;
 }
 
+function getLocalDateInputValue(dayOffset = 0) {
+    const date = new Date();
+    date.setDate(date.getDate() + dayOffset);
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+}
+
+function updateWearDraftUI() {
+    const count = document.getElementById('wear-selected-count');
+    const submit = document.getElementById('wear-log-submit');
+    const search = document.getElementById('wear-item-search');
+    const clearSearch = document.getElementById('wear-clear-search');
+    const visibleCount = document.getElementById('wear-visible-count');
+    const selectVisibleButton = document.getElementById('wear-select-visible');
+    const clearSelectionButton = document.getElementById('wear-clear-selection');
+    const visibleItems = getVisibleWearItems(search?.value);
+    if (count) count.textContent = `${wearDraftItemIds.size} selected`;
+    if (submit) submit.disabled = wearDraftItemIds.size === 0;
+    clearSearch?.classList.toggle('hidden', !search?.value);
+    if (visibleCount) visibleCount.textContent = `${visibleItems.length} shown`;
+    if (selectVisibleButton) {
+        selectVisibleButton.disabled = visibleItems.length === 0
+            || visibleItems.every(item => wearDraftItemIds.has(String(item.id)));
+    }
+    if (clearSelectionButton) clearSelectionButton.disabled = wearDraftItemIds.size === 0;
+}
+
+function getVisibleWearItems(query = '') {
+    const searchQuery = String(query || '').trim().toLowerCase();
+    return wardrobeItems.filter(item => {
+        const searchText = [item.name, item.tags?.brand, item.tags?.category, item.tags?.subcategory]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+        return searchText.includes(searchQuery);
+    });
+}
+
 function readWearLogs(userId) {
     try {
         const savedLogs = localStorage.getItem(getWearLogStorageKey(userId));
@@ -961,15 +1125,21 @@ function renderWearTracker() {
     const stats = document.getElementById('wear-stats');
     if (!picker || !list || !empty || !stats) return;
 
-    picker.innerHTML = wardrobeItems.length
-        ? wardrobeItems.map(item => `
-            <label class="wear-item-option">
-                <input type="checkbox" value="${escapeHTML(String(item.id))}" aria-label="Select ${escapeHTML(item.name)}">
-                <img src="${escapeHTML(item.image_url)}" alt="" loading="lazy">
-                <span class="truncate">${escapeHTML(item.name)}</span>
+    const visibleItems = getVisibleWearItems(document.getElementById('wear-item-search')?.value);
+    picker.innerHTML = visibleItems.length
+        ? visibleItems.map(item => `
+            <label class="wear-item-tile">
+                <input type="checkbox" value="${escapeHTML(String(item.id))}" aria-label="Select ${escapeHTML(item.name)}" ${wearDraftItemIds.has(String(item.id)) ? 'checked' : ''}>
+                <span class="wear-item-photo">
+                    <img src="${escapeHTML(item.image_url)}" alt="" loading="lazy">
+                    <span class="wear-item-check"><i class="fa-solid fa-check" aria-hidden="true"></i></span>
+                </span>
+                <strong title="${escapeHTML(item.name)}">${escapeHTML(item.name)}</strong>
+                <span class="wear-item-meta">${escapeHTML(item.tags?.brand || item.tags?.subcategory || item.tags?.category || '')}</span>
             </label>
         `).join('')
-        : '<p class="py-3 text-xs text-[var(--muted)]">Add wardrobe pieces to start tracking what you wear.</p>';
+        : `<p class="py-3 text-xs text-[var(--muted)]">${wardrobeItems.length ? 'No pieces match that search.' : 'Add wardrobe pieces to start tracking what you wear.'}</p>`;
+    updateWearDraftUI();
 
     const wearCounts = new Map();
     let totalWears = 0;
@@ -1036,7 +1206,11 @@ async function fetchItems() {
         wishlistItems = [];
         consultationItems = [];
         favoriteOutfits = [];
+        outfitCanvasOrder = [];
+        pinnedAnchorItemId = null;
+        pendingCanvasRequest = null;
         wearLogs = readWearLogs(userId);
+        wearDraftItemIds.clear();
         selectedWardrobeItems.clear();
         latestSuggestion = null;
         document.getElementById('save-outfit-btn')?.classList.add('hidden');
@@ -1066,6 +1240,10 @@ async function fetchItems() {
     selectedWardrobeItems = new Set(
         [...selectedWardrobeItems].filter(id => availableIds.has(id))
     );
+    outfitCanvasOrder = outfitCanvasOrder.filter(id => selectedWardrobeItems.has(id));
+    if (pinnedAnchorItemId && !selectedWardrobeItems.has(pinnedAnchorItemId)) {
+        pinnedAnchorItemId = null;
+    }
     const filtered = sortItems(wardrobeItems);
     renderWishlist();
     renderWearTracker();
@@ -1146,8 +1324,11 @@ async function fetchItems() {
         const toggleSelection = () => {
             if (selectedWardrobeItems.has(itemId)) {
                 selectedWardrobeItems.delete(itemId);
+                outfitCanvasOrder = outfitCanvasOrder.filter(id => id !== itemId);
+                if (pinnedAnchorItemId === itemId) pinnedAnchorItemId = null;
             } else {
                 selectedWardrobeItems.add(itemId);
+                outfitCanvasOrder.push(itemId);
             }
             const isSelected = selectedWardrobeItems.has(itemId);
             card.classList.toggle('is-selected', isSelected);
@@ -1521,18 +1702,42 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const wearDate = document.getElementById('wear-date');
     const wearLogForm = document.getElementById('wear-log-form');
-    if (wearDate) wearDate.value = new Date().toISOString().slice(0, 10);
+    if (wearDate) wearDate.value = getLocalDateInputValue();
+    document.querySelectorAll('[data-wear-date-offset]').forEach(button => {
+        button.addEventListener('click', () => {
+            if (wearDate) wearDate.value = getLocalDateInputValue(Number(button.dataset.wearDateOffset));
+        });
+    });
+    document.getElementById('wear-item-search')?.addEventListener('input', renderWearTracker);
+    document.getElementById('wear-clear-search')?.addEventListener('click', () => {
+        const search = document.getElementById('wear-item-search');
+        if (!search) return;
+        search.value = '';
+        renderWearTracker();
+        search.focus();
+    });
+    document.getElementById('wear-select-visible')?.addEventListener('click', () => {
+        getVisibleWearItems(document.getElementById('wear-item-search')?.value)
+            .forEach(item => wearDraftItemIds.add(String(item.id)));
+        renderWearTracker();
+    });
+    document.getElementById('wear-clear-selection')?.addEventListener('click', () => {
+        wearDraftItemIds.clear();
+        renderWearTracker();
+    });
+    document.getElementById('wear-item-picker')?.addEventListener('change', event => {
+        const input = event.target.closest('input[type="checkbox"]');
+        if (!input) return;
+        if (input.checked) wearDraftItemIds.add(input.value);
+        else wearDraftItemIds.delete(input.value);
+        updateWearDraftUI();
+    });
     wearLogForm?.addEventListener('submit', event => {
         event.preventDefault();
-        const selectedIds = new Set(
-            Array.from(document.querySelectorAll('#wear-item-picker input[type="checkbox"]:checked'))
-                .map(input => input.value)
-        );
         const items = wardrobeItems
-            .filter(item => selectedIds.has(String(item.id)))
+            .filter(item => wearDraftItemIds.has(String(item.id)))
             .map(({ id, name, image_url, tags }) => ({ id, name, image_url, tags }));
         if (!items.length) {
-            alert('Select at least one wardrobe piece to log what you wore.');
             return;
         }
         wearLogs.push({
@@ -1542,8 +1747,11 @@ document.addEventListener('DOMContentLoaded', () => {
             items
         });
         localStorage.setItem(getWearLogStorageKey(), JSON.stringify(wearLogs));
+        wearDraftItemIds.clear();
         wearLogForm.reset();
-        if (wearDate) wearDate.value = new Date().toISOString().slice(0, 10);
+        if (wearDate) wearDate.value = getLocalDateInputValue();
+        const notesDetails = document.querySelector('.wear-notes-details');
+        if (notesDetails) notesDetails.open = false;
         renderWearTracker();
     });
 
@@ -2278,8 +2486,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
     clearSelectionButton?.addEventListener('click', () => {
         selectedWardrobeItems.clear();
+        outfitCanvasOrder = [];
+        pinnedAnchorItemId = null;
         wardrobeSelectionMode = false;
         fetchItems();
+    });
+
+    document.getElementById('complete-canvas-look')?.addEventListener('click', () => {
+        const selectedIds = [
+            ...outfitCanvasOrder.filter(id => selectedWardrobeItems.has(id)),
+            ...[...selectedWardrobeItems].filter(id => !outfitCanvasOrder.includes(id))
+        ];
+        const selectedItems = selectedIds
+            .map(id => wardrobeItems.find(item => String(item.id) === id))
+            .filter(Boolean);
+        if (!selectedItems.length) return;
+
+        pendingCanvasRequest = {
+            itemIds: selectedItems.map(item => String(item.id)),
+            anchorId: pinnedAnchorItemId
+        };
+        promptTypeSelect.value = 'outfit';
+        promptTypeSelect.dispatchEvent(new Event('change'));
+        const anchor = selectedItems.find(item => String(item.id) === pinnedAnchorItemId);
+        promptInput.value = anchor
+            ? `Complete a head-to-toe outfit using my selected pieces, with ${anchor.name} as the anchor.`
+            : 'Complete a head-to-toe outfit using all my selected pieces.';
+        askBtn.click();
     });
 
     saveSelectionButton?.addEventListener('click', async () => {
@@ -2299,8 +2532,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            const outfitItems = wardrobeItems
-                .filter(item => selectedWardrobeItems.has(String(item.id)))
+            const orderedSelection = [
+                ...outfitCanvasOrder,
+                ...[...selectedWardrobeItems].filter(id => !outfitCanvasOrder.includes(id))
+            ];
+            const outfitItems = orderedSelection
+                .filter(id => selectedWardrobeItems.has(id))
+                .map(id => wardrobeItems.find(item => String(item.id) === id))
+                .filter(Boolean)
                 .map(({ id, name, image_url, tags }) => ({ id, name, image_url, tags }));
             if (!outfitItems.length) {
                 alert("Select at least one wardrobe item to save.");
@@ -2317,6 +2556,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (error) throw error;
 
             selectedWardrobeItems.clear();
+            outfitCanvasOrder = [];
+            pinnedAnchorItemId = null;
             wardrobeSelectionMode = false;
             updateWardrobeSelectionUI();
             alert("Outfit saved to favorites.");
@@ -2540,6 +2781,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
+            const canvasRequest = pendingCanvasRequest;
+            pendingCanvasRequest = null;
+
             askBtn.innerText =
                 "CONSULTING...";
 
@@ -2587,6 +2831,24 @@ document.addEventListener('DOMContentLoaded', () => {
                     reference: nextItemReference++
                 }));
 
+                const canvasItems = canvasRequest
+                    ? canvasRequest.itemIds
+                        .map(id => consultationItems.find(item => String(item.id) === id))
+                        .filter(Boolean)
+                    : [];
+                if (canvasRequest && canvasItems.length !== canvasRequest.itemIds.length) {
+                    throw new Error('One or more canvas pieces are no longer in your wardrobe. Refresh your wardrobe and try again.');
+                }
+                const canvasAnchor = canvasRequest?.anchorId
+                    ? canvasItems.find(item => String(item.id) === canvasRequest.anchorId)
+                    : null;
+                if (canvasRequest?.anchorId && !canvasAnchor) {
+                    throw new Error('The pinned anchor piece is no longer available. Choose another anchor and try again.');
+                }
+                const canvasInstruction = canvasRequest
+                    ? `\nVISUAL OUTFIT CANVAS:\nThe selected pieces appear left to right in the user's canvas; this visual order is not a required layering sequence. Complete the outfit around these pieces and include every one; do not replace them with alternatives. If two selected pieces are physically incompatible or conflict with the requested occasion, explain that clearly instead of silently omitting either piece.\n${canvasItems.map(item => `- [${item.reference}] ${item.name}`).join('\n')}\n${canvasAnchor ? `PINNED ANCHOR: [${canvasAnchor.reference}] ${canvasAnchor.name} is the fixed focal piece. Build the outfit around it; do not substitute another anchor.` : 'No piece is pinned; balance the selected pieces together.'}\n`
+                    : '';
+
                 const wardrobeContext =
                     consultationItems.length > 0
 
@@ -2618,6 +2880,7 @@ Use archive items accurately; never invent an item or details that are not prese
 SELECTED CONSULTATION TYPE: ${promptType.toUpperCase()}
 ${promptMode.instruction}
 ${formalityInstruction}
+${canvasInstruction}
 
 WARDROBE:
 
