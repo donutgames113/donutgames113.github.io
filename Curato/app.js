@@ -73,6 +73,7 @@ let wardrobeItems = [];
 let wishlistItems = [];
 let wearLogs = [];
 let activeLibraryUserId = null;
+let editingFavoriteOutfitId = null;
 let selectedWardrobeItems = new Set();
 let wardrobeSelectionMode = false;
 let outfitCanvasOrder = [];
@@ -454,6 +455,7 @@ function renderFavorites() {
             </div>
             <div class="favorite-actions">
                 <input type="text" value="${escapeHTML(outfit.title)}" data-favorite-title="${escapeHTML(outfit.id)}" class="favorite-title" aria-label="Favorite outfit name">
+                <button type="button" class="favorite-action" data-edit-favorite="${escapeHTML(outfit.id)}" aria-label="Edit outfit pieces"><i class="fa-solid fa-shirt" aria-hidden="true"></i><span class="hidden sm:inline">Edit pieces</span></button>
                 <button type="button" class="favorite-action" data-rename-favorite="${escapeHTML(outfit.id)}" aria-label="Rename outfit"><i class="fa-solid fa-pen"></i><span class="hidden sm:inline">Rename</span></button>
                 <button type="button" class="favorite-action danger" data-remove-favorite="${escapeHTML(outfit.id)}" aria-label="Remove outfit"><i class="fa-solid fa-trash-can"></i></button>
             </div>
@@ -488,6 +490,78 @@ function renderFavorites() {
             if (input) renameFavorite(button.dataset.renameFavorite, input.value);
         };
     });
+    list.querySelectorAll('[data-edit-favorite]').forEach(button => {
+        button.onclick = event => {
+            event.stopPropagation();
+            openFavoriteEditor(button.dataset.editFavorite);
+        };
+    });
+}
+
+function openFavoriteEditor(id) {
+    const outfit = favoriteOutfits.find(entry => String(entry.id) === String(id));
+    const modal = document.getElementById('favorite-editor-modal');
+    const title = document.getElementById('favorite-editor-title');
+    const list = document.getElementById('favorite-editor-items');
+    const empty = document.getElementById('favorite-editor-empty');
+    const status = document.getElementById('favorite-editor-status');
+    if (!outfit || !modal || !title || !list || !empty) return;
+
+    editingFavoriteOutfitId = String(outfit.id);
+    title.textContent = `Edit “${outfit.title}”`;
+    status?.classList.add('hidden');
+    const outfitItems = Array.isArray(outfit.items) ? outfit.items : [];
+    const candidates = new Map();
+    outfitItems.forEach(item => {
+        if (item?.id !== undefined && item?.id !== null) candidates.set(String(item.id), item);
+    });
+    wardrobeItems.forEach(item => candidates.set(String(item.id), item));
+    const items = [...candidates.values()];
+    empty.classList.toggle('hidden', items.length > 0);
+    list.innerHTML = items.map(item => {
+        const id = String(item.id);
+        const selected = outfitItems.some(outfitItem => String(outfitItem.id) === id);
+        return `
+            <label class="favorite-editor-item">
+                <input type="checkbox" name="favorite-item" value="${escapeHTML(id)}" ${selected ? 'checked' : ''}>
+                <img src="${escapeHTML(item.image_url || new URL('./IconTransparent.png', import.meta.url).href)}" alt="" loading="lazy">
+                <span>${escapeHTML(item.name || 'Unnamed item')}</span>
+            </label>
+        `;
+    }).join('');
+
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+}
+
+async function syncFavoriteOutfitItem(itemId, updates, userId) {
+    const { data: outfits, error: loadError } = await supabase
+        .from('favorite_outfits')
+        .select('id,items')
+        .eq('user_id', userId);
+    if (loadError) throw loadError;
+
+    for (const outfit of outfits || []) {
+        const items = Array.isArray(outfit.items) ? outfit.items : [];
+        let changed = false;
+        const nextItems = items.map(item => {
+            if (String(item.id) !== String(itemId)) return item;
+            changed = true;
+            return { ...item, ...updates };
+        });
+        if (!changed) continue;
+
+        const { error } = await supabase
+            .from('favorite_outfits')
+            .update({ items: nextItems })
+            .eq('id', outfit.id)
+            .eq('user_id', userId);
+        if (error) throw error;
+
+        const cachedOutfit = favoriteOutfits.find(entry => String(entry.id) === String(outfit.id));
+        if (cachedOutfit) cachedOutfit.items = nextItems;
+    }
+    renderFavorites();
 }
 
 function openItemInspector(id) {
@@ -1012,14 +1086,12 @@ function updateWearDraftUI() {
     const count = document.getElementById('wear-selected-count');
     const submit = document.getElementById('wear-log-submit');
     const search = document.getElementById('wear-item-search');
-    const clearSearch = document.getElementById('wear-clear-search');
     const visibleCount = document.getElementById('wear-visible-count');
     const selectVisibleButton = document.getElementById('wear-select-visible');
     const clearSelectionButton = document.getElementById('wear-clear-selection');
     const visibleItems = getVisibleWearItems(search?.value);
     if (count) count.textContent = `${wearDraftItemIds.size} selected`;
     if (submit) submit.disabled = wearDraftItemIds.size === 0;
-    clearSearch?.classList.toggle('hidden', !search?.value);
     if (visibleCount) visibleCount.textContent = `${visibleItems.length} shown`;
     if (selectVisibleButton) {
         selectVisibleButton.disabled = visibleItems.length === 0
@@ -1132,7 +1204,6 @@ function renderWearTracker() {
                 <input type="checkbox" value="${escapeHTML(String(item.id))}" aria-label="Select ${escapeHTML(item.name)}" ${wearDraftItemIds.has(String(item.id)) ? 'checked' : ''}>
                 <span class="wear-item-photo">
                     <img src="${escapeHTML(item.image_url)}" alt="" loading="lazy">
-                    <span class="wear-item-check"><i class="fa-solid fa-check" aria-hidden="true"></i></span>
                 </span>
                 <strong title="${escapeHTML(item.name)}">${escapeHTML(item.name)}</strong>
                 <span class="wear-item-meta">${escapeHTML(item.tags?.brand || item.tags?.subcategory || item.tags?.category || '')}</span>
@@ -1709,13 +1780,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
     document.getElementById('wear-item-search')?.addEventListener('input', renderWearTracker);
-    document.getElementById('wear-clear-search')?.addEventListener('click', () => {
-        const search = document.getElementById('wear-item-search');
-        if (!search) return;
-        search.value = '';
-        renderWearTracker();
-        search.focus();
-    });
     document.getElementById('wear-select-visible')?.addEventListener('click', () => {
         getVisibleWearItems(document.getElementById('wear-item-search')?.value)
             .forEach(item => wearDraftItemIds.add(String(item.id)));
@@ -1921,6 +1985,72 @@ document.addEventListener('DOMContentLoaded', () => {
     const editItemFile = document.getElementById('edit-item-file');
     const editItemPreview = document.getElementById('edit-item-preview');
     const editItemSubmit = document.getElementById('edit-item-submit');
+    const favoriteEditorModal = document.getElementById('favorite-editor-modal');
+    const favoriteEditorForm = document.getElementById('favorite-editor-form');
+    const favoriteEditorSave = document.getElementById('favorite-editor-save');
+
+    document.querySelectorAll('[data-close-favorite-editor]').forEach(button => {
+        button.addEventListener('click', () => {
+            favoriteEditorModal?.classList.add('hidden');
+            favoriteEditorModal?.classList.remove('flex');
+            editingFavoriteOutfitId = null;
+        });
+    });
+
+    favoriteEditorForm?.addEventListener('submit', async event => {
+        event.preventDefault();
+        const outfit = favoriteOutfits.find(entry => String(entry.id) === editingFavoriteOutfitId);
+        if (!outfit) return;
+
+        const status = document.getElementById('favorite-editor-status');
+        const checkedIds = new Set(
+            Array.from(favoriteEditorForm.querySelectorAll('input[name="favorite-item"]:checked'))
+                .map(input => input.value)
+        );
+        if (checkedIds.size === 0) {
+            status.textContent = 'Choose at least one piece for this outfit.';
+            status.classList.remove('hidden');
+            return;
+        }
+
+        const currentItems = new Map(wardrobeItems.map(item => [String(item.id), item]));
+        const savedItems = new Map(
+            (Array.isArray(outfit.items) ? outfit.items : [])
+                .filter(item => item?.id !== undefined && item?.id !== null)
+                .map(item => [String(item.id), item])
+        );
+        const itemOrder = [
+            ...(Array.isArray(outfit.items) ? outfit.items.map(item => String(item.id)) : []),
+            ...wardrobeItems.map(item => String(item.id))
+        ].filter((id, index, ids) => checkedIds.has(id) && ids.indexOf(id) === index);
+        const nextItems = itemOrder.map(id => currentItems.get(id) || savedItems.get(id)).filter(Boolean);
+
+        favoriteEditorSave.disabled = true;
+        favoriteEditorSave.textContent = 'SAVING...';
+        status.classList.add('hidden');
+        try {
+            const userId = await getCurrentUserId();
+            if (!userId) throw new Error('Connect your account to edit saved outfits.');
+            const { error } = await supabase.from('favorite_outfits')
+                .update({ items: nextItems })
+                .eq('id', outfit.id)
+                .eq('user_id', userId);
+            if (error) throw error;
+
+            outfit.items = nextItems;
+            renderFavorites();
+            favoriteEditorModal?.classList.add('hidden');
+            favoriteEditorModal?.classList.remove('flex');
+            editingFavoriteOutfitId = null;
+        } catch (error) {
+            console.error('Unable to update saved outfit pieces:', error);
+            status.textContent = `Could not save outfit changes: ${error.message}`;
+            status.classList.remove('hidden');
+        } finally {
+            favoriteEditorSave.disabled = false;
+            favoriteEditorSave.textContent = 'Save outfit';
+        }
+    });
 
     const openFavorites = async () => {
         try {
@@ -2008,11 +2138,23 @@ document.addEventListener('DOMContentLoaded', () => {
                     .eq('id', editingItemId)
                     .eq('user_id', userId);
                 if (error) throw error;
+
+                let outfitSyncError = null;
+                try {
+                    await syncFavoriteOutfitItem(editingItemId, updates, userId);
+                } catch (error) {
+                    outfitSyncError = error;
+                    console.error('Item saved, but saved outfits could not be refreshed:', error);
+                }
+
                 itemEditorModal.classList.add('hidden');
                 itemEditorModal.classList.remove('flex');
                 editingItemId = null;
                 editingImageData = null;
                 await fetchItems();
+                if (outfitSyncError) {
+                    alert(`Piece updated, but saved outfits could not be refreshed: ${outfitSyncError.message}`);
+                }
             } catch (err) {
                 console.error(err);
                 alert(`Update failed: ${err.message}`);

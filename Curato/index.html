@@ -412,7 +412,7 @@
         .account-provider { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--paper) 55%, var(--card)); }
         @media (max-width: 640px) { .hero-title { font-size: 3.6rem; } .prompt-wrap { box-shadow: 6px 8px 0 var(--mint); } .response-copy { font-size: 15px; } }
     </style>
-    <link rel="stylesheet" href="styles.css?v=20261217-wear-grid">
+    <link rel="stylesheet" href="styles.css?v=20261217-favorite-editor-sync">
 </head>
 <body>
     <nav class="topbar fixed top-0 z-50 w-full">
@@ -709,7 +709,6 @@
                         <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
                         <span class="sr-only">Search wardrobe pieces</span>
                         <input id="wear-item-search" type="search" placeholder="Find a piece…" autocomplete="off">
-                        <button id="wear-clear-search" type="button" class="hidden" aria-label="Clear search"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                     </label>
                     <div class="wear-grid-toolbar">
                         <span id="wear-visible-count" class="text-[10px] text-[var(--muted)]" aria-live="polite"></span>
@@ -893,6 +892,24 @@
             <p id="favorites-empty" class="hidden py-10 text-center text-sm text-[var(--muted)]">No saved outfits yet.</p>
         </section>
     </div>
+    <div id="favorite-editor-modal" class="fixed inset-0 z-[75] hidden items-center justify-center p-5" role="dialog" aria-modal="true" aria-labelledby="favorite-editor-title">
+        <div class="absolute inset-0 backdrop-blur-sm" style="background: var(--backdrop)" data-close-favorite-editor></div>
+        <section class="relative max-h-[88vh] w-full max-w-3xl overflow-y-auto rounded-[25px] border p-6 md:p-9" style="background: var(--card); border-color: var(--line); color: var(--ink);">
+            <div class="mb-6 flex items-start justify-between gap-6">
+                <div><p class="section-label mb-2">Saved outfit</p><h2 id="favorite-editor-title" class="text-3xl font-bold tracking-[-.06em]">Edit outfit pieces</h2><p class="mt-2 text-sm text-[var(--muted)]">Choose which wardrobe pieces belong in this outfit.</p></div>
+                <button type="button" data-close-favorite-editor class="text-xl text-[var(--muted)] hover:text-[var(--ink)]" aria-label="Close outfit editor"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+            </div>
+            <form id="favorite-editor-form">
+                <div id="favorite-editor-items" class="grid max-h-[50vh] grid-cols-2 gap-3 overflow-y-auto sm:grid-cols-3 md:grid-cols-4"></div>
+                <p id="favorite-editor-empty" class="hidden py-8 text-center text-sm text-[var(--muted)]">No wardrobe pieces are available to add.</p>
+                <p id="favorite-editor-status" class="hidden mt-4 text-sm text-[var(--muted)]" role="status" aria-live="polite"></p>
+                <div class="mt-6 flex justify-end gap-3">
+                    <button type="button" data-close-favorite-editor class="item-card-action">Cancel</button>
+                    <button id="favorite-editor-save" type="submit" class="primary-button rounded-[15px] px-5 py-3 text-[11px] uppercase tracking-[.1em]">Save outfit</button>
+                </div>
+            </form>
+        </section>
+    </div>
     <div id="item-inspector-modal" class="fixed inset-0 z-[70] hidden items-center justify-center p-5" role="dialog" aria-modal="true" aria-labelledby="item-inspector-title">
         <div class="absolute inset-0 backdrop-blur-sm" style="background: var(--backdrop)" data-close-item-inspector></div>
         <section class="relative max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-[25px] border p-7 md:p-10">
@@ -1016,6 +1033,6 @@
         </section>
     </div>
 
-    <script type="module" src="app.js?v=20261217-wear-grid"></script>
+    <script type="module" src="app.js?v=20261217-favorite-editor-sync"></script>
 </body>
 </html>

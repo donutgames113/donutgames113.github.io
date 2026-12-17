@@ -2365,25 +2365,6 @@ body[data-ui-style="y2k"] .topbar {
     object-fit: cover;
 }
 
-.wear-item-check {
-    position: absolute;
-    right: 7px;
-    bottom: 7px;
-    display: grid;
-    width: 24px;
-    height: 24px;
-    place-items: center;
-    border-radius: 50%;
-    color: transparent;
-    background: color-mix(in srgb, var(--card) 90%, transparent);
-    font-size: 11px;
-}
-
-.wear-item-tile:has(input:checked) .wear-item-check {
-    color: #fff;
-    background: var(--purple);
-}
-
 .wear-item-tile strong {
     overflow: hidden;
     padding: 2px 3px 0;
@@ -2449,10 +2430,6 @@ body[data-ui-style="y2k"] .topbar {
     color: var(--ink);
     background: transparent;
     font-size: 12px;
-}
-
-.wear-search-label button {
-    color: var(--muted);
 }
 
 .wear-notes-details {
@@ -2528,6 +2505,46 @@ body[data-ui-style="y2k"] .topbar {
 
 .wear-log-card {
     padding: 16px;
+}
+
+.favorite-editor-item {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    color: var(--ink);
+    background: color-mix(in srgb, var(--paper) 55%, var(--card));
+    cursor: pointer;
+}
+
+.favorite-editor-item:has(input:checked) {
+    border-color: var(--purple);
+    background: color-mix(in srgb, var(--purple) 8%, var(--card));
+}
+
+.favorite-editor-item input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--purple);
+}
+
+.favorite-editor-item img {
+    width: 100%;
+    aspect-ratio: 4 / 4.5;
+    border-radius: 9px;
+    object-fit: cover;
+    background: var(--paper);
+}
+
+.favorite-editor-item span {
+    overflow: hidden;
+    font-size: 11px;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .drop-zone.is-dragging {
