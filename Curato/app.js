@@ -70,6 +70,8 @@ let latestSuggestion = null;
 let favoriteOutfits = [];
 let consultationItems = [];
 let wardrobeItems = [];
+let wishlistItems = [];
+let wearLogs = [];
 let activeLibraryUserId = null;
 let selectedWardrobeItems = new Set();
 let wardrobeSelectionMode = false;
@@ -869,6 +871,160 @@ function sortItems(items) {
     });
 }
 
+function getWearLogStorageKey(userId = activeLibraryUserId) {
+    return `curato-wear-logs-${userId || 'guest'}`;
+}
+
+function readWearLogs(userId) {
+    try {
+        const savedLogs = localStorage.getItem(getWearLogStorageKey(userId));
+        if (!savedLogs) return [];
+        const parsedLogs = JSON.parse(savedLogs);
+        if (!Array.isArray(parsedLogs)) throw new Error('Wear history must be a list.');
+        return parsedLogs.filter(log =>
+            log
+            && typeof log.id === 'string'
+            && typeof log.date === 'string'
+            && Array.isArray(log.items)
+        );
+    } catch (error) {
+        console.error('Unable to load wear history:', error);
+        return [];
+    }
+}
+
+function renderWishlist() {
+    const list = document.getElementById('wishlist-list');
+    const empty = document.getElementById('wishlist-empty');
+    if (!list || !empty) return;
+
+    empty.classList.toggle('hidden', wishlistItems.length > 0);
+    list.innerHTML = wishlistItems.map(item => {
+        const tags = item.tags || {};
+        const productUrl = getSafeExternalUrl(tags.product_url);
+        return `
+            <article class="wishlist-card">
+                <img src="${escapeHTML(item.image_url || new URL('./IconTransparent.png', import.meta.url).href)}" alt="${escapeHTML(item.name)}" loading="lazy">
+                <div class="wishlist-card-body">
+                    <div><h2 class="truncate text-sm font-bold">${escapeHTML(item.name)}</h2><p class="mt-1 text-xs text-[var(--muted)]">${escapeHTML(tags.brand || 'Wishlist')}</p></div>
+                    <div class="wishlist-card-actions">
+                        ${productUrl ? `<a class="item-card-action" href="${escapeHTML(productUrl)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>View item</a>` : ''}
+                        <button type="button" class="item-card-action" data-edit-wishlist-item="${escapeHTML(String(item.id))}"><i class="fa-solid fa-pen" aria-hidden="true"></i>Edit</button>
+                        <button type="button" class="item-card-action" data-move-wishlist-item="${escapeHTML(String(item.id))}"><i class="fa-solid fa-shirt" aria-hidden="true"></i>Move to wardrobe</button>
+                        <button type="button" class="item-card-action danger" data-delete-wishlist-item="${escapeHTML(String(item.id))}" aria-label="Remove ${escapeHTML(item.name)} from wishlist"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
+                    </div>
+                </div>
+            </article>
+        `;
+    }).join('');
+
+    list.querySelectorAll('[data-edit-wishlist-item]').forEach(button => {
+        button.addEventListener('click', () => {
+            const item = wishlistItems.find(entry => String(entry.id) === button.dataset.editWishlistItem);
+            openItemEditor(item);
+        });
+    });
+
+    list.querySelectorAll('[data-move-wishlist-item]').forEach(button => {
+        button.addEventListener('click', async () => {
+            const item = wishlistItems.find(entry => String(entry.id) === button.dataset.moveWishlistItem);
+            const userId = await getCurrentUserId();
+            if (!item || !userId) {
+                alert('Connect your account to manage your wishlist.');
+                return;
+            }
+            button.disabled = true;
+            try {
+                const { error } = await supabase.from('items')
+                    .update({ tags: { ...(item.tags || {}), collection: 'wardrobe' } })
+                    .eq('id', item.id)
+                    .eq('user_id', userId);
+                if (error) throw error;
+                await fetchItems();
+            } catch (error) {
+                console.error('Unable to move wishlist item:', error);
+                alert(`Could not move item to wardrobe: ${error.message}`);
+                button.disabled = false;
+            }
+        });
+    });
+
+    list.querySelectorAll('[data-delete-wishlist-item]').forEach(button => {
+        button.addEventListener('click', () => deleteItem(button.dataset.deleteWishlistItem));
+    });
+}
+
+function renderWearTracker() {
+    const picker = document.getElementById('wear-item-picker');
+    const list = document.getElementById('wear-log-list');
+    const empty = document.getElementById('wear-log-empty');
+    const stats = document.getElementById('wear-stats');
+    if (!picker || !list || !empty || !stats) return;
+
+    picker.innerHTML = wardrobeItems.length
+        ? wardrobeItems.map(item => `
+            <label class="wear-item-option">
+                <input type="checkbox" value="${escapeHTML(String(item.id))}" aria-label="Select ${escapeHTML(item.name)}">
+                <img src="${escapeHTML(item.image_url)}" alt="" loading="lazy">
+                <span class="truncate">${escapeHTML(item.name)}</span>
+            </label>
+        `).join('')
+        : '<p class="py-3 text-xs text-[var(--muted)]">Add wardrobe pieces to start tracking what you wear.</p>';
+
+    const wearCounts = new Map();
+    let totalWears = 0;
+    wearLogs.forEach(log => {
+        log.items.forEach(item => {
+            const key = String(item.id || item.name);
+            const wear = wearCounts.get(key) || { name: item.name, count: 0 };
+            wear.count += 1;
+            wearCounts.set(key, wear);
+            totalWears += 1;
+        });
+    });
+    const mostWorn = [...wearCounts.values()].sort((a, b) => b.count - a.count)[0];
+    const metrics = [
+        [String(wearLogs.length), 'Outfits logged'],
+        [String(totalWears), 'Total item wears'],
+        [String(wearCounts.size), 'Different pieces'],
+        [mostWorn ? mostWorn.name : '—', 'Most worn']
+    ];
+    stats.innerHTML = metrics.map(([value, label]) => `
+        <div class="wear-stat-card"><strong title="${escapeHTML(value)}">${escapeHTML(value)}</strong><span>${escapeHTML(label)}</span></div>
+    `).join('');
+
+    const orderedLogs = [...wearLogs].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    empty.classList.toggle('hidden', orderedLogs.length > 0);
+    list.innerHTML = orderedLogs.map(log => `
+        <article class="wear-log-card">
+            <div class="mb-3 flex items-start justify-between gap-3">
+                <h3 class="text-sm font-bold">${escapeHTML(new Date(`${log.date}T00:00:00`).toLocaleDateString(undefined, { dateStyle: 'long' }))}</h3>
+                <button type="button" class="item-card-action danger" data-delete-wear-log="${escapeHTML(log.id)}" aria-label="Delete wear log"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
+            </div>
+            <p class="text-xs leading-relaxed">${log.items.map(item => escapeHTML(item.name)).join(' · ')}</p>
+            ${log.notes ? `<p class="mt-3 whitespace-pre-line text-xs leading-relaxed text-[var(--muted)]">${escapeHTML(log.notes)}</p>` : ''}
+        </article>
+    `).join('');
+
+    list.querySelectorAll('[data-delete-wear-log]').forEach(button => {
+        button.addEventListener('click', () => {
+            wearLogs = wearLogs.filter(log => log.id !== button.dataset.deleteWearLog);
+            localStorage.setItem(getWearLogStorageKey(), JSON.stringify(wearLogs));
+            renderWearTracker();
+        });
+    });
+}
+
+function getSafeExternalUrl(value) {
+    if (typeof value !== 'string' || !value.trim()) return '';
+    try {
+        const url = new URL(value);
+        return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
+    } catch {
+        return '';
+    }
+}
+
 // ========================================
 // FETCH ITEMS
 // ========================================
@@ -877,8 +1033,10 @@ async function fetchItems() {
     const userId = await getCurrentUserId();
     if (userId !== activeLibraryUserId) {
         wardrobeItems = [];
+        wishlistItems = [];
         consultationItems = [];
         favoriteOutfits = [];
+        wearLogs = readWearLogs(userId);
         selectedWardrobeItems.clear();
         latestSuggestion = null;
         document.getElementById('save-outfit-btn')?.classList.add('hidden');
@@ -902,12 +1060,15 @@ async function fetchItems() {
         data = result.data || [];
     }
 
-    wardrobeItems = data;
+    wishlistItems = data.filter(item => item.tags?.collection === 'wishlist');
+    wardrobeItems = data.filter(item => item.tags?.collection !== 'wishlist');
     const availableIds = new Set(wardrobeItems.map(item => String(item.id)));
     selectedWardrobeItems = new Set(
         [...selectedWardrobeItems].filter(id => availableIds.has(id))
     );
     const filtered = sortItems(wardrobeItems);
+    renderWishlist();
+    renderWearTracker();
 
     const countEl =
         document.getElementById('item-count');
@@ -930,6 +1091,7 @@ async function fetchItems() {
     catalogGrid.innerHTML = filtered.map(item => {
         const tags = item.tags || {};
         const category = tags.subcategory || tags.category || 'Item';
+        const productUrl = getSafeExternalUrl(tags.product_url);
         const itemId = String(item.id);
         const isSelected = selectedWardrobeItems.has(itemId);
         const detailEntries = Object.entries(tags)
@@ -969,6 +1131,7 @@ async function fetchItems() {
                     ` : ''}
                     ${detailEntries}
                     <div class="item-card-actions">
+                        ${productUrl ? `<a class="item-card-action" href="${escapeHTML(productUrl)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>Product link</a>` : ''}
                         <button type="button" class="item-card-action" data-edit-item="${escapeHTML(String(item.id))}"><i class="fa-solid fa-pen"></i> Edit</button>
                         <button type="button" class="item-card-action danger" data-delete-item="${escapeHTML(String(item.id))}"><i class="fa-solid fa-trash-can"></i> Delete</button>
                     </div>
@@ -1046,10 +1209,14 @@ function openItemEditor(item) {
     const nextType = tags.subcategory && ['Top', 'Bottom'].includes(tags.subcategory)
         ? tags.subcategory
         : (tags.category || 'Other');
+    const productUrlWrap = document.getElementById('edit-item-product-url-wrap');
+    const productUrlField = document.getElementById('edit-item-product-url');
 
     if (nameField) nameField.value = item.name || '';
     if (brandField) brandField.value = tags.brand || '';
     if (typeField) typeField.value = nextType;
+    if (productUrlWrap) productUrlWrap.classList.toggle('hidden', tags.collection !== 'wishlist');
+    if (productUrlField) productUrlField.value = tags.product_url || '';
 
     const preview = document.getElementById('edit-item-preview');
     preview.src = item.image_url;
@@ -1196,6 +1363,15 @@ async function uploadImageToStorage(base64Data) {
 
 document.addEventListener('DOMContentLoaded', () => {
     initializeTheme();
+    const autoTagToggle = document.getElementById('auto-item-tagging');
+    const autoTagSetting = 'curato-auto-item-tagging';
+    if (autoTagToggle instanceof HTMLInputElement) {
+        autoTagToggle.checked = localStorage.getItem(autoTagSetting) === 'true';
+        autoTagToggle.addEventListener('change', () => {
+            localStorage.setItem(autoTagSetting, String(autoTagToggle.checked));
+        });
+    }
+
     const workspacePreferenceTargets = {
         'ai-tools': document.getElementById('ai-consultation-section'),
         'compact-catalog': document.getElementById('catalog-grid')
@@ -1244,7 +1420,8 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    const appTabs = Array.from(document.querySelectorAll('[data-show-view]'));
+    const appTabs = Array.from(document.querySelectorAll('[data-show-view]'))
+        .filter(button => getComputedStyle(button).display !== 'none');
     appTabs.forEach((button, index) => {
         button.tabIndex = button.getAttribute('aria-selected') === 'true' ? 0 : -1;
         button.addEventListener('click', () => {
@@ -1269,6 +1446,156 @@ document.addEventListener('DOMContentLoaded', () => {
             appTabs[nextIndex].focus();
             appTabs[nextIndex].click();
         });
+    });
+
+    const wishlistForm = document.getElementById('wishlist-form');
+    const wishlistName = document.getElementById('wishlist-name');
+    const wishlistBrand = document.getElementById('wishlist-brand');
+    const wishlistUrl = document.getElementById('wishlist-url');
+    const wishlistImage = document.getElementById('wishlist-image');
+    const wishlistStatus = document.getElementById('wishlist-status');
+    const wishlistAddButton = document.getElementById('wishlist-add-button');
+    wishlistForm?.addEventListener('submit', async event => {
+        event.preventDefault();
+        const userId = await getCurrentUserId();
+        if (!userId) {
+            alert('Connect your account before adding wishlist items.');
+            return;
+        }
+
+        const productUrl = wishlistUrl.value.trim();
+        if (productUrl && !getSafeExternalUrl(productUrl)) {
+            alert('Enter a product link that starts with http:// or https://.');
+            return;
+        }
+
+        wishlistAddButton.disabled = true;
+        wishlistAddButton.textContent = 'SAVING...';
+        wishlistStatus.classList.add('hidden');
+        try {
+            let imageUrl = new URL('./IconTransparent.png', import.meta.url).href;
+            let imageData = null;
+            let itemName = wishlistName.value.trim();
+            let brand = wishlistBrand.value.trim();
+            const tags = {
+                category: 'Other',
+                subcategory: null,
+                layerable: false,
+                collection: 'wishlist',
+                product_url: productUrl
+            };
+            const imageFile = wishlistImage.files[0];
+            if (imageFile) {
+                imageData = await compressImage(imageFile, 900, 0.75);
+                if (autoTagToggle?.checked) {
+                    try {
+                        wishlistStatus.textContent = 'Identifying item details…';
+                        wishlistStatus.classList.remove('hidden');
+                        const mimeType = imageData.match(/^data:([^;]+)/)?.[1] || 'image/png';
+                        const guess = await callGeminiAPI(
+                            imageData.split(',')[1],
+                            mimeType,
+                            'Identify this clothing or style item. Return ONLY valid JSON: {"name":"string","brand":"string","category":"Watch|Fragrance|Shoes|Other","subcategory":"Top|Bottom|null"}'
+                        );
+                        const matchingButton = Array.from(catButtons).find(button =>
+                            button.dataset.val === guess?.category
+                            && (button.dataset.sub || null) === (guess?.subcategory || null)
+                        );
+                        if (!guess || typeof guess.name !== 'string' || !guess.name.trim() || !matchingButton) {
+                            throw new Error('AI returned incomplete item details.');
+                        }
+                        itemName = guess.name.trim();
+                        if (typeof guess.brand === 'string') brand = guess.brand.trim();
+                        tags.category = guess.category;
+                        tags.subcategory = guess.subcategory || null;
+                        tags.layerable = tags.subcategory === 'Top';
+                    } catch (error) {
+                        console.error('Automatic wishlist tagging failed:', error);
+                        wishlistStatus.textContent = `Auto-tagging failed; the item will use your entered details. ${error.message}`;
+                    }
+                }
+                imageUrl = await uploadImageToStorage(imageData);
+            }
+
+            const { error } = await supabase.from('items').insert([{
+                user_id: userId,
+                name: itemName,
+                image_url: imageUrl,
+                tags: {
+                    ...tags,
+                    brand
+                }
+            }]);
+            if (error) throw error;
+            wishlistForm.reset();
+            if (wishlistStatus.textContent.startsWith('Identifying')) wishlistStatus.classList.add('hidden');
+            await fetchItems();
+        } catch (error) {
+            console.error('Unable to add wishlist item:', error);
+            alert(`Could not add item to wishlist: ${error.message}`);
+        } finally {
+            wishlistAddButton.disabled = false;
+            wishlistAddButton.innerHTML = '<i class="fa-solid fa-plus mr-2"></i>Add to wishlist';
+        }
+    });
+
+    const wearDate = document.getElementById('wear-date');
+    const wearLogForm = document.getElementById('wear-log-form');
+    if (wearDate) wearDate.value = new Date().toISOString().slice(0, 10);
+    wearLogForm?.addEventListener('submit', event => {
+        event.preventDefault();
+        const selectedIds = new Set(
+            Array.from(document.querySelectorAll('#wear-item-picker input[type="checkbox"]:checked'))
+                .map(input => input.value)
+        );
+        const items = wardrobeItems
+            .filter(item => selectedIds.has(String(item.id)))
+            .map(({ id, name, image_url, tags }) => ({ id, name, image_url, tags }));
+        if (!items.length) {
+            alert('Select at least one wardrobe piece to log what you wore.');
+            return;
+        }
+        wearLogs.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            date: wearDate.value,
+            notes: document.getElementById('wear-notes').value.trim(),
+            items
+        });
+        localStorage.setItem(getWearLogStorageKey(), JSON.stringify(wearLogs));
+        wearLogForm.reset();
+        if (wearDate) wearDate.value = new Date().toISOString().slice(0, 10);
+        renderWearTracker();
+    });
+
+    document.getElementById('wear-ai-insights')?.addEventListener('click', async event => {
+        if (!wearLogs.length) {
+            alert('Log a few outfits first to get useful insights.');
+            return;
+        }
+        const button = event.currentTarget;
+        const result = document.getElementById('wear-ai-result');
+        button.disabled = true;
+        button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Analyzing';
+        try {
+            const history = wearLogs.map(log =>
+                `${log.date}: ${log.items.map(item => item.name).join(', ')}${log.notes ? ` (${log.notes})` : ''}`
+            ).join('\n');
+            const insights = await callGeminiAPI(
+                null,
+                null,
+                `Review this user's logged clothing wear history. Offer a concise, evidence-based summary of repeat wears, underused pieces, and any visible patterns. Do not invent motivations or facts. If there is too little data for a pattern, say so.\n\nWEAR HISTORY:\n${history}`,
+                'text'
+            );
+            if (!insights.trim()) throw new Error('AI returned no wear insights.');
+            result.textContent = insights;
+            result.classList.remove('hidden');
+        } catch (error) {
+            console.error('Unable to generate wear insights:', error);
+            alert(`Could not generate wear insights: ${error.message}`);
+        } finally {
+            button.disabled = false;
+            button.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i>AI insights';
+        }
     });
 
     const authBtn =
@@ -1470,6 +1797,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     subcategory: isLayeringType ? rawType : null,
                     layerable: rawType === 'Top'
                 };
+                if (tags.collection === 'wishlist') {
+                    const productUrl = document.getElementById('edit-item-product-url').value.trim();
+                    if (productUrl && !getSafeExternalUrl(productUrl)) {
+                        throw new Error('Enter a product link that starts with http:// or https://.');
+                    }
+                    tags.product_url = productUrl;
+                }
                 const updates = {
                     name: document.getElementById('edit-item-name').value.trim(),
                     tags
@@ -2031,6 +2365,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (!file) return;
 
+            const autoTagStatus = document.getElementById('auto-tag-status');
+            autoTagStatus?.classList.add('hidden');
+            if (autoTagStatus) autoTagStatus.textContent = '';
+
             const compressedDataUrl =
                 await compressImage(
                     file,
@@ -2055,79 +2393,39 @@ document.addEventListener('DOMContentLoaded', () => {
                 dropText.classList
                     .add('hidden');
             }
-            /*
-            if (saveBtn) {
-
-                saveBtn.innerText =
-                    "IDENTIFYING...";
-
-                saveBtn.disabled = true;
-            }
-
-            try {
-
-                const base64 =
-                    compressedDataUrl
-                        .split(',')[1];
-
-                const prompt =
-                    'Identify this item. Return ONLY valid JSON: {"name":"string","brand":"string","category":"Watch|Fragrance|Shoes|Other","subcategory":"Top|Bottom|null"}';
-
-                const guess =
-                    await callGeminiAPI(
-                        base64,
-                        file.type,
-                        prompt
+            if (autoTagToggle?.checked) {
+                if (autoTagStatus) {
+                    autoTagStatus.textContent = 'Identifying item details…';
+                    autoTagStatus.classList.remove('hidden');
+                }
+                try {
+                    const mimeType = compressedDataUrl.match(/^data:([^;]+)/)?.[1] || 'image/png';
+                    const guess = await callGeminiAPI(
+                        compressedDataUrl.split(',')[1],
+                        mimeType,
+                        'Identify this clothing or style item. Return ONLY valid JSON: {"name":"string","brand":"string","category":"Watch|Fragrance|Shoes|Other","subcategory":"Top|Bottom|null"}'
                     );
-
-                if (guess) {
-
-                    if (nameInput) {
-                        nameInput.value =
-                            guess.name || "";
+                    if (!guess || typeof guess !== 'object') {
+                        throw new Error('AI returned no item details.');
+                    }
+                    if (typeof guess.name !== 'string' || !guess.name.trim()) {
+                        throw new Error('AI did not identify an item name.');
                     }
 
-                    if (brandInput) {
-                        brandInput.value =
-                            guess.brand || "";
-                    }
-
-                    const matchingBtn =
-                        Array.from(catButtons)
-                            .find(
-
-                                b =>
-
-                                    b.dataset.val ===
-                                    guess.category
-
-                                    &&
-
-                                    (b.dataset.sub || null)
-                                    ===
-                                    (guess.subcategory || null)
-                            );
-
-                    if (matchingBtn) {
-                        matchingBtn.click();
-                    }
-                }
-
-            } catch (err) {
-
-                console.error(err);
-
-            } finally {
-
-                if (saveBtn) {
-
-                    saveBtn.innerText =
-                        "ARCHIVE ITEM";
-
-                    saveBtn.disabled = false;
+                    if (nameInput) nameInput.value = guess.name;
+                    if (brandInput && typeof guess.brand === 'string') brandInput.value = guess.brand;
+                    const matchingButton = Array.from(catButtons).find(button =>
+                        button.dataset.val === guess.category
+                        && (button.dataset.sub || null) === (guess.subcategory || null)
+                    );
+                    if (!matchingButton) throw new Error('AI returned an unsupported item category.');
+                    matchingButton?.click();
+                    if (autoTagStatus) autoTagStatus.textContent = 'Item details added. Review them before archiving.';
+                } catch (error) {
+                    console.error('Automatic item tagging failed:', error);
+                    if (autoTagStatus) autoTagStatus.textContent = `Auto-tagging failed: ${error.message}`;
                 }
             }
-            */
         };
     }
 

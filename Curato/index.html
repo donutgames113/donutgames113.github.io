@@ -412,7 +412,7 @@
         .account-provider { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--paper) 55%, var(--card)); }
         @media (max-width: 640px) { .hero-title { font-size: 3.6rem; } .prompt-wrap { box-shadow: 6px 8px 0 var(--mint); } .response-copy { font-size: 15px; } }
     </style>
-    <link rel="stylesheet" href="styles.css?v=20261020-theme-refinements">
+    <link rel="stylesheet" href="styles.css?v=20261217-wishlist-tracking">
 </head>
 <body>
     <nav class="topbar fixed top-0 z-50 w-full">
@@ -474,6 +474,11 @@
                     <span class="customization-option-icon" aria-hidden="true"><i class="fa-solid fa-table-cells"></i></span>
                     <span class="customization-option-copy"><strong>Compact catalogue</strong><small>Use tighter spacing and smaller item images.</small></span>
                     <input id="compact-catalog" type="checkbox" data-workspace-preference="compact-catalog">
+                </label>
+                <label class="customization-option" for="auto-item-tagging">
+                    <span class="customization-option-icon" aria-hidden="true"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
+                    <span class="customization-option-copy"><strong>Auto item tagging</strong><small>Use AI to identify uploaded items and fill in their details.</small><small class="auto-tag-warning">High credit usage</small></span>
+                    <input id="auto-item-tagging" type="checkbox">
                 </label>
             </section>
             <details class="style-section" open>
@@ -592,6 +597,8 @@
     <main class="mx-auto max-w-7xl px-5 pb-24 pt-28 md:px-8">
         <div class="inspire-tabs mb-10 flex gap-2" role="tablist" aria-label="Curato sections">
             <button id="wardrobe-tab" class="inspire-tab" type="button" role="tab" aria-selected="true" aria-controls="wardrobe-view" data-show-view="wardrobe"><i class="fa-solid fa-shirt mr-2" aria-hidden="true"></i>Wardrobe</button>
+            <button id="wishlist-tab" class="inspire-tab" type="button" role="tab" aria-selected="false" aria-controls="wishlist-view" data-show-view="wishlist"><i class="fa-regular fa-heart mr-2" aria-hidden="true"></i>Wishlist</button>
+            <button id="tracking-tab" class="inspire-tab" type="button" role="tab" aria-selected="false" aria-controls="tracking-view" data-show-view="tracking"><i class="fa-solid fa-chart-line mr-2" aria-hidden="true"></i>Tracking</button>
             <button id="inspire-tab" class="inspire-tab" type="button" role="tab" aria-selected="false" aria-controls="inspire-view" data-show-view="inspire" style="display:none"><i class="fa-solid fa-wand-magic-sparkles mr-2" aria-hidden="true"></i></button>
         </div>
         <section id="inspire-view" data-app-view="inspire" class="inspire-page hidden" role="tabpanel" aria-labelledby="inspire-tab">
@@ -664,6 +671,44 @@
                 <div id="inspire-grid" class="inspire-grid" aria-live="polite"></div>
             </section>
         </section>
+        <section id="wishlist-view" data-app-view="wishlist" class="hidden" role="tabpanel" aria-labelledby="wishlist-tab">
+            <header class="tracker-heading mb-8">
+                <div><p class="section-label mb-2">Saved for someday</p><h1 class="text-4xl font-bold tracking-[-.06em]">Your wishlist</h1><p class="mt-2 text-sm text-[var(--muted)]">Keep the pieces you want in one place. Move them into your wardrobe when they’re yours.</p></div>
+            </header>
+            <form id="wishlist-form" class="surface mb-10 grid gap-3 rounded-[22px] p-5 md:grid-cols-[1fr_1fr_1.2fr_1fr_auto] md:items-end">
+                <label class="text-xs font-semibold text-[var(--muted)]">Item name<input id="wishlist-name" required maxlength="120" placeholder="What are you wishing for?" class="field mt-2 w-full py-3 text-sm"></label>
+                <label class="text-xs font-semibold text-[var(--muted)]">Brand <span class="font-normal">(optional)</span><input id="wishlist-brand" maxlength="120" placeholder="Brand or designer" class="field mt-2 w-full py-3 text-sm"></label>
+                <label class="text-xs font-semibold text-[var(--muted)]">Product link <span class="font-normal">(optional)</span><input id="wishlist-url" type="url" maxlength="1000" placeholder="https://…" class="field mt-2 w-full py-3 text-sm"></label>
+                <label class="text-xs font-semibold text-[var(--muted)]">Photo <span class="font-normal">(optional)</span><input id="wishlist-image" type="file" accept="image/*" class="field mt-2 w-full py-2 text-xs"></label>
+                <button id="wishlist-add-button" class="primary-button rounded-[15px] px-5 py-3 text-[10px] uppercase tracking-[.1em]" type="submit"><i class="fa-solid fa-plus mr-2"></i>Add to wishlist</button>
+            </form>
+            <p id="wishlist-status" class="hidden -mt-7 mb-8 text-xs text-[var(--muted)]" role="status" aria-live="polite"></p>
+            <div id="wishlist-list" class="grid grid-cols-2 gap-5 md:grid-cols-3 lg:grid-cols-4" aria-live="polite"></div>
+            <p id="wishlist-empty" class="surface rounded-[22px] px-6 py-14 text-center text-sm text-[var(--muted)]">Nothing on your wishlist yet. Add the pieces you have your eye on above.</p>
+        </section>
+        <section id="tracking-view" data-app-view="tracking" class="hidden" role="tabpanel" aria-labelledby="tracking-tab">
+            <header class="tracker-heading mb-8">
+                <div><p class="section-label mb-2">Your style, in real life</p><h1 class="text-4xl font-bold tracking-[-.06em]">Wear tracker</h1><p class="mt-2 text-sm text-[var(--muted)]">Log what you wear and spot your own patterns over time.</p></div>
+            </header>
+            <div id="wear-stats" class="mb-8 grid grid-cols-2 gap-3 md:grid-cols-4" aria-live="polite"></div>
+            <div class="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                <form id="wear-log-form" class="surface rounded-[22px] p-5 md:p-7">
+                    <h2 class="mb-5 text-xl font-bold tracking-[-.04em]">Log an outfit</h2>
+                    <label class="mb-4 block text-xs font-semibold text-[var(--muted)]">Date<input id="wear-date" type="date" required class="field mt-2 w-full py-3 text-sm"></label>
+                    <p class="mb-3 text-xs font-semibold text-[var(--muted)]">What did you wear?</p>
+                    <div id="wear-item-picker" class="wear-item-picker mb-4 grid max-h-64 gap-2 overflow-y-auto"></div>
+                    <label class="block text-xs font-semibold text-[var(--muted)]">Notes <span class="font-normal">(optional)</span><textarea id="wear-notes" maxlength="500" rows="3" placeholder="Occasion, weather, or anything you want to remember" class="field mt-2 w-full py-3 text-sm"></textarea></label>
+                    <button id="wear-log-submit" type="submit" class="primary-button mt-5 w-full rounded-[15px] py-3 text-[10px] uppercase tracking-[.1em]"><i class="fa-solid fa-plus mr-2"></i>Save wear log</button>
+                </form>
+                <section>
+                    <div class="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 class="text-xl font-bold tracking-[-.04em]">Recent wears</h2><button id="wear-ai-insights" type="button" class="item-card-action"><i class="fa-solid fa-wand-magic-sparkles"></i>AI insights</button></div>
+                    <p class="mb-4 text-xs text-[var(--muted)]">Your wear counts and history work without AI. AI insights are optional.</p>
+                    <div id="wear-ai-result" class="surface mb-4 hidden rounded-[18px] p-4 text-sm leading-relaxed" aria-live="polite"></div>
+                    <div id="wear-log-list" class="grid gap-3"></div>
+                    <p id="wear-log-empty" class="surface rounded-[18px] px-5 py-10 text-center text-sm text-[var(--muted)]">Your wear history will show up here.</p>
+                </section>
+            </div>
+        </section>
         <div id="wardrobe-view" data-app-view="wardrobe" role="tabpanel" aria-labelledby="wardrobe-tab">
         <section id="ai-consultation-section" class="mx-auto mb-24 max-w-5xl">
             <h1 class="hero-title max-w-4xl font-bold">Get dressed<br><em>to impress.</em></h1>
@@ -718,6 +763,7 @@
                         <img id="preview-img" class="absolute inset-0 hidden h-full w-full object-cover" alt="Selected item preview">
                         <input id="file-input" type="file" class="hidden" accept="image/*">
                     </div>
+                    <p id="auto-tag-status" class="hidden mt-3 text-xs leading-relaxed text-[var(--muted)]" role="status" aria-live="polite"></p>
                     <div id="category-wrap" class="mt-7">
                         <div class="filter-box flex flex-wrap gap-1">
                             <button class="chip cat-opt active" data-val="Other" data-sub="Top"><i class="fa-solid fa-shirt"></i> Top</button>
@@ -814,6 +860,9 @@
             <form id="item-editor-form" class="space-y-4">
                 <input id="edit-item-name" required placeholder="What is it called?" class="field w-full py-3 text-sm">
                 <input id="edit-item-brand" placeholder="Brand or designer (optional)" class="field w-full py-3 text-sm">
+                <label id="edit-item-product-url-wrap" class="hidden block text-xs font-semibold uppercase tracking-[.1em] text-[var(--muted)]">Product link
+                    <input id="edit-item-product-url" type="url" maxlength="1000" placeholder="https://…" class="field mt-2 w-full py-3 text-sm">
+                </label>
                 <label class="block text-xs font-semibold uppercase tracking-[.1em] text-[var(--muted)]">
                     Piece type
                     <select id="edit-item-type" class="field mt-2 w-full py-3 text-sm">
@@ -914,6 +963,6 @@
         </section>
     </div>
 
-    <script type="module" src="app.js?v=20261115-data-export-fix"></script>
+    <script type="module" src="app.js?v=20261217-wishlist-tracking"></script>
 </body>
 </html>
