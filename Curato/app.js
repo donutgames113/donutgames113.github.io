@@ -1254,66 +1254,46 @@ async function compressImage(
     maxWidth = 900,
     quality = 0.75
 ) {
-
-    return new Promise((resolve) => {
-
-        const img = new Image();
-
-        const reader =
-            new FileReader();
-
-        reader.onload = (e) => {
-            img.src = e.target.result;
+    return new Promise((resolve, reject) => {
+        const image = new Image();
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read the selected photo.'));
+        image.onerror = () => reject(new Error('That photo could not be opened. Try another image.'));
+        reader.onload = () => {
+            if (typeof reader.result !== 'string') {
+                reject(new Error('Could not read the selected photo.'));
+                return;
+            }
+            image.src = reader.result;
         };
-
-        img.onload = () => {
-
-            const canvas =
-                document.createElement('canvas');
-
-            const scale =
-                Math.min(
-                    1,
-                    maxWidth / img.width
-                );
-
-            canvas.width =
-                img.width * scale;
-
-            canvas.height =
-                img.height * scale;
-
-            const ctx =
-                canvas.getContext('2d');
-
-            ctx.drawImage(
-                img,
-                0,
-                0,
-                canvas.width,
-                canvas.height
-            );
-
-            canvas.toBlob(
-
-                (blob) => {
-
-                    const reader2 =
-                        new FileReader();
-
-                    reader2.onloadend = () => {
-                        resolve(reader2.result);
-                    };
-
-                    reader2.readAsDataURL(blob);
-
-                },
-
-                'image/jpeg',
-                quality
-            );
+        image.onload = () => {
+            const canvas = document.createElement('canvas');
+            const scale = Math.min(1, maxWidth / image.width);
+            canvas.width = Math.max(1, Math.round(image.width * scale));
+            canvas.height = Math.max(1, Math.round(image.height * scale));
+            const context = canvas.getContext('2d');
+            if (!context) {
+                reject(new Error('Photo processing is unavailable in this browser.'));
+                return;
+            }
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            canvas.toBlob(blob => {
+                if (!blob) {
+                    reject(new Error('Could not prepare that photo for upload.'));
+                    return;
+                }
+                const compressedReader = new FileReader();
+                compressedReader.onerror = () => reject(new Error('Could not prepare that photo for upload.'));
+                compressedReader.onload = () => {
+                    if (typeof compressedReader.result !== 'string') {
+                        reject(new Error('Could not prepare that photo for upload.'));
+                        return;
+                    }
+                    resolve(compressedReader.result);
+                };
+                compressedReader.readAsDataURL(blob);
+            }, 'image/jpeg', quality);
         };
-
         reader.readAsDataURL(file);
     });
 }
@@ -1632,6 +1612,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const dropText =
         document.getElementById('drop-text');
+
+    const photoActions = document.getElementById('photo-actions');
+    const chooseImageButton = document.getElementById('choose-image-btn');
+    const changeImageButton = document.getElementById('change-image-btn');
+    const removeImageButton = document.getElementById('remove-image-btn');
+    const entryStatus = document.getElementById('item-entry-status');
 
     const nameInput =
         document.getElementById('item-name');
@@ -2223,10 +2209,14 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.onclick = () => {
 
             catButtons.forEach(
-                b => b.classList.remove('active')
+                b => {
+                    b.classList.remove('active');
+                    b.setAttribute('aria-pressed', 'false');
+                }
             );
 
             btn.classList.add('active');
+            btn.setAttribute('aria-pressed', 'true');
 
             selectedCategory =
                 btn.dataset.val;
@@ -2343,56 +2333,49 @@ document.addEventListener('DOMContentLoaded', () => {
     // FILE INPUT
     // ========================================
 
-    if (dropZone) {
-
-        dropZone.onclick = () => {
-
-            document
-                .getElementById('file-input')
-                .click();
-        };
-    }
-
     const fileInput =
         document.getElementById('file-input');
 
-    if (fileInput) {
+    const updatePhotoPreview = () => {
+        const hasPhoto = Boolean(currentImageData);
+        previewImg?.classList.toggle('hidden', !hasPhoto);
+        dropText?.classList.toggle('hidden', hasPhoto);
+        photoActions?.classList.toggle('hidden', !hasPhoto);
+        photoActions?.classList.toggle('flex', hasPhoto);
+        dropZone?.classList.toggle('has-photo', hasPhoto);
+    };
 
-        fileInput.onchange = async (e) => {
+    const handleImageFile = async file => {
+        if (!file) return;
+        const autoTagStatus = document.getElementById('auto-tag-status');
+        if (!file.type.startsWith('image/')) {
+            entryStatus.textContent = 'Choose an image file to add a photo.';
+            entryStatus.classList.remove('hidden');
+            if (fileInput) fileInput.value = '';
+            return;
+        }
+        if (file.size > 15 * 1024 * 1024) {
+            entryStatus.textContent = 'That photo is over 15 MB. Choose a smaller image.';
+            entryStatus.classList.remove('hidden');
+            if (fileInput) fileInput.value = '';
+            return;
+        }
 
-            const file =
-                e.target.files[0];
-
-            if (!file) return;
-
-            const autoTagStatus = document.getElementById('auto-tag-status');
-            autoTagStatus?.classList.add('hidden');
-            if (autoTagStatus) autoTagStatus.textContent = '';
-
-            const compressedDataUrl =
-                await compressImage(
-                    file,
-                    900,
-                    0.75
-                );
-
-            currentImageData =
-                compressedDataUrl;
-
+        currentImageData = null;
+        saveBtn.disabled = true;
+        entryStatus.textContent = 'Preparing photo…';
+        entryStatus.classList.remove('hidden');
+        autoTagStatus?.classList.add('hidden');
+        if (autoTagStatus) autoTagStatus.textContent = '';
+        try {
+            const compressedDataUrl = await compressImage(file, 900, 0.75);
+            currentImageData = compressedDataUrl;
             if (previewImg) {
-
-                previewImg.src =
-                    compressedDataUrl;
-
-                previewImg.classList
-                    .remove('hidden');
+                previewImg.src = compressedDataUrl;
+                previewImg.alt = `Selected photo: ${file.name}`;
             }
-
-            if (dropText) {
-
-                dropText.classList
-                    .add('hidden');
-            }
+            updatePhotoPreview();
+            entryStatus.textContent = 'Photo ready.';
             if (autoTagToggle?.checked) {
                 if (autoTagStatus) {
                     autoTagStatus.textContent = 'Identifying item details…';
@@ -2405,29 +2388,60 @@ document.addEventListener('DOMContentLoaded', () => {
                         mimeType,
                         'Identify this clothing or style item. Return ONLY valid JSON: {"name":"string","brand":"string","category":"Watch|Fragrance|Shoes|Other","subcategory":"Top|Bottom|null"}'
                     );
-                    if (!guess || typeof guess !== 'object') {
-                        throw new Error('AI returned no item details.');
+                    if (!guess || typeof guess !== 'object' || typeof guess.name !== 'string' || !guess.name.trim()) {
+                        throw new Error('AI did not return usable item details.');
                     }
-                    if (typeof guess.name !== 'string' || !guess.name.trim()) {
-                        throw new Error('AI did not identify an item name.');
-                    }
-
-                    if (nameInput) nameInput.value = guess.name;
-                    if (brandInput && typeof guess.brand === 'string') brandInput.value = guess.brand;
                     const matchingButton = Array.from(catButtons).find(button =>
                         button.dataset.val === guess.category
                         && (button.dataset.sub || null) === (guess.subcategory || null)
                     );
                     if (!matchingButton) throw new Error('AI returned an unsupported item category.');
-                    matchingButton?.click();
-                    if (autoTagStatus) autoTagStatus.textContent = 'Item details added. Review them before archiving.';
+                    nameInput.value = guess.name.trim();
+                    if (brandInput && typeof guess.brand === 'string') brandInput.value = guess.brand.trim();
+                    matchingButton.click();
+                    autoTagStatus.textContent = 'Details filled in. Check them before saving.';
                 } catch (error) {
                     console.error('Automatic item tagging failed:', error);
-                    if (autoTagStatus) autoTagStatus.textContent = `Auto-tagging failed: ${error.message}`;
+                    autoTagStatus.textContent = `Photo added. Auto-tagging didn’t work: ${error.message}`;
+                    autoTagStatus.classList.remove('hidden');
                 }
             }
-        };
-    }
+        } catch (error) {
+            currentImageData = null;
+            updatePhotoPreview();
+            entryStatus.textContent = error.message;
+            if (fileInput) fileInput.value = '';
+        } finally {
+            saveBtn.disabled = false;
+        }
+    };
+
+    chooseImageButton?.addEventListener('click', () => fileInput?.click());
+    changeImageButton?.addEventListener('click', () => fileInput?.click());
+    removeImageButton?.addEventListener('click', () => {
+        currentImageData = null;
+        if (fileInput) fileInput.value = '';
+        updatePhotoPreview();
+        entryStatus.textContent = 'Photo removed. You can still add this item without one.';
+        entryStatus.classList.remove('hidden');
+        document.getElementById('auto-tag-status')?.classList.add('hidden');
+    });
+
+    fileInput?.addEventListener('change', async event => {
+        await handleImageFile(event.target.files[0]);
+    });
+    dropZone?.addEventListener('dragover', event => {
+        event.preventDefault();
+        dropZone.classList.add('is-dragging');
+    });
+    dropZone?.addEventListener('dragleave', event => {
+        if (!dropZone.contains(event.relatedTarget)) dropZone.classList.remove('is-dragging');
+    });
+    dropZone?.addEventListener('drop', async event => {
+        event.preventDefault();
+        dropZone.classList.remove('is-dragging');
+        await handleImageFile(event.dataTransfer.files[0]);
+    });
 
     // ========================================
     // SAVE ITEM
@@ -2436,86 +2450,72 @@ document.addEventListener('DOMContentLoaded', () => {
     if (saveBtn) {
 
         saveBtn.onclick = async () => {
-
-            const userId = await getCurrentUserId();
-            if (!userId) {
-                alert("Connect your account before adding items to your library.");
+            const name = nameInput?.value.trim() || '';
+            if (!name) {
+                entryStatus.textContent = 'Add an item name to continue.';
+                entryStatus.classList.remove('hidden');
+                nameInput?.focus();
                 return;
             }
-
-            if (
-                !currentImageData ||
-                !nameInput?.value
-            ) {
-
-                alert("Details required.");
-
-                return;
-            }
-
-            saveBtn.innerText =
-                "ARCHIVING...";
 
             saveBtn.disabled = true;
-
+            saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2" aria-hidden="true"></i>Adding item…';
+            entryStatus.classList.add('hidden');
             try {
-
-                const imageUrl =
-                    await uploadImageToStorage(
-                        currentImageData
-                    );
-
-                const { error } =
-                    await supabase
-                        .from('items')
-                        .insert([{
-
-                            user_id: userId,
-
-                            name:
-                                nameInput.value,
-
-                            image_url:
-                                imageUrl,
-
-                            tags: {
-
-                                brand:
-                                    brandInput?.value || "",
-
-                                category:
-                                    selectedCategory,
-
-                                subcategory:
-                                    selectedSubCategory,
-
-                                layerable:
-                                    selectedSubCategory === "Top"
-                            }
-                        }]);
-
-                if (error) {
-                    throw error;
+                const userId = await getCurrentUserId();
+                if (!userId) {
+                    entryStatus.textContent = 'Connect your account to add items to your wardrobe.';
+                    entryStatus.classList.remove('hidden');
+                    document.getElementById('auth-btn')?.click();
+                    return;
                 }
 
-                location.reload();
+                const imageUrl = currentImageData
+                    ? await uploadImageToStorage(currentImageData)
+                    : new URL('./IconTransparent.png', import.meta.url).href;
+                const { error } = await supabase.from('items').insert([{
+                    user_id: userId,
+                    name,
+                    image_url: imageUrl,
+                    tags: {
+                        brand: brandInput?.value.trim() || '',
+                        category: selectedCategory,
+                        subcategory: selectedSubCategory,
+                        layerable: selectedSubCategory === 'Top'
+                    }
+                }]);
+                if (error) throw error;
 
-            } catch (err) {
-
-                console.error(err);
-
-                alert(
-                    "Archive failed: "
-                    + err.message
-                );
-
-                saveBtn.innerText =
-                    "ARCHIVE ITEM";
-
+                currentImageData = null;
+                if (fileInput) fileInput.value = '';
+                if (previewImg) previewImg.removeAttribute('src');
+                updatePhotoPreview();
+                nameInput.value = '';
+                if (brandInput) brandInput.value = '';
+                catButtons[0]?.click();
+                document.getElementById('auto-tag-status')?.classList.add('hidden');
+                entryStatus.textContent = `${name} added to your wardrobe.`;
+                entryStatus.classList.remove('hidden');
+                await fetchItems();
+                nameInput?.focus();
+            } catch (error) {
+                console.error('Unable to add wardrobe item:', error);
+                entryStatus.textContent = `Could not add item: ${error.message}`;
+                entryStatus.classList.remove('hidden');
+            } finally {
                 saveBtn.disabled = false;
+                saveBtn.innerHTML = '<i class="fa-solid fa-plus mr-2" aria-hidden="true"></i>Add to wardrobe';
             }
         };
     }
+
+    [nameInput, brandInput].forEach(input => {
+        input?.addEventListener('keydown', event => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            saveBtn?.click();
+        });
+    });
 
     // ========================================
     // AI CONSULT

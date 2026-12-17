@@ -2334,6 +2334,35 @@ body[data-ui-style="y2k"] .topbar {
     padding: 16px;
 }
 
+.drop-zone.is-dragging {
+    border-color: var(--purple);
+    background: color-mix(in srgb, var(--purple) 14%, var(--card));
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--purple) 25%, transparent);
+}
+
+.drop-zone.has-photo {
+    border-style: solid;
+}
+
+.drop-preview-overlay {
+    position: relative;
+    z-index: 1;
+    padding: 18px;
+}
+
+.drop-zone.has-photo .drop-preview-overlay {
+    width: 100%;
+    background: linear-gradient(0deg, color-mix(in srgb, var(--ink) 76%, transparent), transparent);
+    color: #fff;
+    align-self: flex-end;
+}
+
+.drop-zone.has-photo .item-card-action {
+    border-color: color-mix(in srgb, white 50%, transparent);
+    color: #fff;
+    background: color-mix(in srgb, var(--ink) 65%, transparent);
+}
+
 body[data-ui-style="y2k"] .surface,
 body[data-ui-style="y2k"] .glass,
 body[data-ui-style="y2k"] .palette-modal-panel,
